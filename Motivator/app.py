@@ -18,6 +18,7 @@ from Motivator.send_quotes import send_quote_to_user, send_compliance
 from dotenv import load_dotenv
 from Motivator.utils.tokens import generate_settings_token
 from Motivator.utils.phone import normalize_phone
+from Motivator.utils.demo import is_demo_phone, demo_phone
 from Motivator.send_sms import send_sms
 from Motivator.event_logger import log_event
 
@@ -128,6 +129,32 @@ def health():
     return jsonify({"status": "ok"}), 200
 
 
+def _submit_demo(local_time, tz_str):
+    """Reviewer demo mode (SPEC §12): signup for DEMO_PHONE. Creates the user
+    if missing, otherwise updates its preferences; always 201, never sends an
+    SMS (no compliance message either)."""
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter(User.phone == demo_phone()).first()
+        if user is None:
+            user = create_user(
+                phone=demo_phone(),
+                local_time=local_time,
+                timezone=tz_str,
+            )
+            user.opted_in = True
+            user.received_compliance = True  # no compliance SMS in demo mode
+            db.add(user)
+        else:
+            if local_time:
+                user.local_time = local_time
+            user.timezone = tz_str
+        db.commit()
+        return jsonify({"status": "success", "timezone": user.timezone}), 201
+    finally:
+        db.close()
+
+
 @app.route("/submit", methods=["POST"])
 def submit():
     # NOTE: no per-phone/per-IP rate limiting here. The `users.phone` unique
@@ -163,6 +190,9 @@ def submit():
             datetime.strptime(local_time, "%H:%M")
         except ValueError:
             return jsonify({"error": "Invalid local_time — expected HH:MM"}), 400
+
+    if is_demo_phone(phone):
+        return _submit_demo(local_time, tz_str)
 
     db = SessionLocal()
     try:

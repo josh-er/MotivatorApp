@@ -9,6 +9,7 @@ from Motivator.models import User
 from Motivator.send_quotes import send_users
 from Motivator.db import engine
 from Motivator.event_logger import log_event
+from Motivator.utils.demo import demo_enabled, demo_phone
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -60,6 +61,15 @@ def is_user_due(now_utc: datetime, user: User) -> bool:
     # If worker was down, send late but only once per local day
     return local_now >= scheduled_local
 
+def select_due_users(db, now_utc: datetime) -> list:
+    """Opted-in users whose delivery time has arrived. Never includes the
+    reviewer demo account (DEMO_PHONE) when demo mode is enabled."""
+    query = db.query(User).filter(User.opted_in.is_(True))
+    if demo_enabled():
+        query = query.filter(User.phone != demo_phone())
+    return [u for u in query.all() if is_user_due(now_utc, u)]
+
+
 # -------------------------------------------------
 # Scheduler loop
 # -------------------------------------------------
@@ -79,15 +89,7 @@ def run_scheduler():
             #         f"received_compliance={u.received_compliance}"
             #     )
 
-            users = (
-                db.query(User)
-                .filter(
-                    User.opted_in.is_(True),
-                )
-                .all()
-            )
-
-            due_users = [u for u in users if is_user_due(now_utc, u)]
+            due_users = select_due_users(db, now_utc)
 
             if due_users:
                 logger.info(

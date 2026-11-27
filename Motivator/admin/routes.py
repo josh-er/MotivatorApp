@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, abort
 from Motivator.utils.tokens import generate_settings_token, hash_token
 from Motivator.utils.phone import normalize_phone
+from Motivator.utils.demo import is_demo_phone, is_demo_token, demo_phone
 from .services import get_all_users, get_message_logs
 from Motivator.db import SessionLocal
 from Motivator.models import User, Quote, SettingsToken
@@ -275,6 +276,11 @@ def request_settings_link():
         "message": "If that phone number is registered, a settings link has been sent via SMS.",
     }
 
+    # Reviewer demo mode (SPEC §12): same generic response, but no token is
+    # issued, no rate limit applies, and no SMS is sent.
+    if is_demo_phone(phone):
+        return jsonify(generic_response), 200
+
     db = SessionLocal()
     try:
         user = db.query(User).filter_by(phone=phone).first()
@@ -343,6 +349,20 @@ def settings_page():
 
     db = SessionLocal()
     try:
+        if is_demo_token(token_value):
+            # Reviewer demo mode (SPEC §12): static token, never expires, never used.
+            user = db.query(User).filter_by(phone=demo_phone()).first()
+            if not user:
+                return render_template("settings.html", token=None, error="User not found.")
+            return render_template(
+                "settings.html",
+                token=token_value,
+                error=None,
+                prefill_time=user.local_time,
+                prefill_timezone=user.timezone,
+                timezones=US_TIMEZONES,
+            )
+
         token = db.query(SettingsToken).filter_by(token=hash_token(token_value)).first()
         if not token:
             return render_template("settings.html", token=None, error="This link is invalid.")
@@ -377,17 +397,21 @@ def get_settings():
 
     db = SessionLocal()
     try:
-        token = db.query(SettingsToken).filter_by(token=hash_token(token_value)).first()
-        if not token:
-            abort(404, "Invalid token")
-        if token.used:
-            abort(403, "Token already used")
+        if is_demo_token(token_value):
+            # Reviewer demo mode (SPEC §12): static token, never expires, never used.
+            user = db.query(User).filter_by(phone=demo_phone()).first()
+        else:
+            token = db.query(SettingsToken).filter_by(token=hash_token(token_value)).first()
+            if not token:
+                abort(404, "Invalid token")
+            if token.used:
+                abort(403, "Token already used")
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        if token.expires_at < now:
-            abort(403, "Token expired")
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            if token.expires_at < now:
+                abort(403, "Token expired")
 
-        user = db.get(User, token.user_id)
+            user = db.get(User, token.user_id)
         if not user:
             abort(404, "User not found")
 
@@ -411,17 +435,23 @@ def update_settings():
 
     db = SessionLocal()
     try:
-        token = db.query(SettingsToken).filter_by(token=hash_token(token_value)).first()
-        if not token:
-            abort(404, "Invalid token")
-        if token.used:
-            abort(403, "Token already used")
+        token = None
+        if is_demo_token(token_value):
+            # Reviewer demo mode (SPEC §12): static token, never expires, never
+            # marked used. Preferences update as normal.
+            user = db.query(User).filter_by(phone=demo_phone()).first()
+        else:
+            token = db.query(SettingsToken).filter_by(token=hash_token(token_value)).first()
+            if not token:
+                abort(404, "Invalid token")
+            if token.used:
+                abort(403, "Token already used")
 
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        if token.expires_at < now:
-            abort(403, "Token expired")
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            if token.expires_at < now:
+                abort(403, "Token expired")
 
-        user = db.get(User, token.user_id)
+            user = db.get(User, token.user_id)
         if not user:
             abort(404, "User not found")
 
@@ -437,7 +467,8 @@ def update_settings():
             user.local_time = local_time
             user.timezone = timezone_str
 
-        token.used = True
+        if token is not None:
+            token.used = True
 
         log_event(
             db,

@@ -6,6 +6,7 @@ from Motivator.models import User, Quote, SentQuote
 from .send_sms import send_sms
 from zoneinfo import ZoneInfo
 from Motivator.event_logger import log_event
+from Motivator.utils.demo import is_demo_phone
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -144,4 +145,7 @@ def send_users(db, users):
     """
     logger.info(f"Sending quotes to {len(users)} users")
     for user in users:
+        if is_demo_phone(user.phone):
+            # Reviewer demo account never receives scheduled SMS (SPEC §12).
+            continue
         send_quote_to_user(db, user)

@@ -161,3 +161,18 @@ Every decision favors determinism and auditability over UX complexity.
 	•	Delete, quotes management, and log viewing remain.
 11.2 Resolved: Swallowed Errors
 	•	Errors that were previously swallowed before reaching the admin log tables have been fixed (closed during the security audit pass). Log pages now surface all error cases that were previously only visible in Render's raw logs.
+
+12. Reviewer Demo Mode
+Purpose: let an app-store reviewer complete signup and the settings flow without a real phone or SMS delivery.
+12.1 Configuration
+	•	DEMO_PHONE — E.164 number of the demo account. Default: +15555550100.
+	•	DEMO_SETTINGS_TOKEN — static settings token for the demo account. No default.
+	•	Demo mode is enabled only when DEMO_SETTINGS_TOKEN is set and non-empty. When unset, none of the behavior below applies and the demo phone is an ordinary user.
+	•	Both variables must be set on the web service and the scheduler worker.
+12.2 Behavior (demo mode enabled)
+	•	POST /submit with a normalized phone equal to DEMO_PHONE: all normal validation still applies (consent, phone, timezone, local_time). The user is created if missing (opted_in = true, submitted local_time and timezone), or its local_time/timezone are updated if it exists. Returns 201 either way. No SMS is sent, including the compliance SMS.
+	•	POST /request-settings-link for DEMO_PHONE: returns the same generic response as any other phone number. No token is issued, no SMS is sent, and the 30-minute rate limit (§5.5) does not apply.
+	•	GET /settings, GET /api/settings, POST /settings: a token matching DEMO_SETTINGS_TOKEN (compared in constant time) is valid for the DEMO_PHONE user. It never expires and is never marked used, so it can be reused. POST /settings updates that user's local_time and timezone as normal. If the demo user does not exist, the standard "user not found" response is returned. Any other token follows the normal rules in §5.
+	•	Scheduler (§7): never sends to DEMO_PHONE.
+12.3 Isolation
+	•	Demo mode affects only the DEMO_PHONE user. All other users, tokens, and flows behave exactly as specified elsewhere.

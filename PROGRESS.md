@@ -1,6 +1,6 @@
 # Motivator — Implementation Progress
 
-Last updated: 2026-09-30
+Last updated: 2026-11-26
 
 ---
 
@@ -246,6 +246,17 @@ Previously nothing ever reset `hasSignedUp`, so a user who signed up with the wr
 
 ### iOS — `PostSignupInfoView` phone field cursor tint (2026-10-10)
 The 2026-09-05 system-blue accent pass added `.tint(.textPrimary)` to the phone `TextField` on `PhoneEntryView` and `ReturningUserView` but missed `PostSignupInfoView`, which has its own `TextField` bound to `settingsVM.phone`. Added `.tint(.textPrimary)` there so the cursor matches the text color. Verified via `xcodebuild ... build` (BUILD SUCCEEDED).
+
+### Backend — reviewer demo mode (2026-11-26)
+Lets an app-store reviewer exercise signup and the settings page without any real SMS. Backend only; the iOS app is unchanged (the reviewer signs up with the demo number in the normal form). Spec: SPEC.md §12.
+
+- **Env vars** — `DEMO_PHONE` (default `+15555550100`) and `DEMO_SETTINGS_TOKEN` (no default). Demo mode is enabled only when `DEMO_SETTINGS_TOKEN` is non-empty; otherwise every demo code path is inert. Read at call time via `utils/demo.py` (`demo_enabled`, `demo_phone`, `is_demo_phone`, `is_demo_token`). Token comparison uses `hmac.compare_digest` on UTF-8 bytes (non-ASCII input can't raise).
+- **`POST /submit`** — after the normal validation (consent, phone, timezone, `local_time` — all still enforced), a normalized phone equal to `DEMO_PHONE` goes to `_submit_demo()`: creates the user if missing (`opted_in=true`, submitted `local_time`/`timezone`), otherwise updates `local_time`/`timezone`. Returns 201 either way. No SMS, no compliance message (`received_compliance` set true), no EventLog row.
+- **`POST /request-settings-link`** — for `DEMO_PHONE` returns the same generic `{"status": "ok", ...}` body before any DB work: no token issued, no SMS, not rate limited.
+- **`GET /settings`, `GET /api/settings`, `POST /settings`** — an incoming token that matches `DEMO_SETTINGS_TOKEN` is treated as valid for the `DEMO_PHONE` user: never expired, never marked used (no `SettingsToken` row is created or touched). `POST` updates that user's `local_time`/`timezone` as normal. If the demo user doesn't exist yet, the response is the standard "User not found" error. Non-matching tokens go through the normal hashed-token path unchanged.
+- **Scheduler** — the due-user query moved out of the loop into `select_due_users()` (`scheduler.py`), which excludes `DEMO_PHONE`; `send_users()` (`send_quotes.py`) also skips it as a second layer.
+- **Deployment note**: `DEMO_SETTINGS_TOKEN`/`DEMO_PHONE` must be set on **both** the web service and the `motivator-scheduler` worker (separate Render services). `render.yaml` was not changed. If the token is later unset, demo mode turns off entirely, including the scheduler exclusion, so an existing demo user would be treated as an ordinary user (and the fake 555 number would fail to send) — delete the demo user when retiring demo mode.
+- **Tests** — `tests/test_demo_mode.py`, 32 tests: demo signup create/update/repeat/formatted phone/consent still required/custom `DEMO_PHONE`; no SMS; settings-link no-SMS/no-token/not-rate-limited and identical to unknown-phone response; demo token on all three settings routes (valid, reusable, never marked used, missing demo user, wrong token rejected); non-demo users unaffected (signup still sends compliance SMS and rejects duplicates, settings link still sent, normal tokens still single-use and expiring, other users' preferences untouched by demo POSTs); scheduler exclusion; and demo fully off when `DEMO_SETTINGS_TOKEN` is unset or empty (demo phone behaves like any user, static token rejected everywhere). Full suite: 67 passed (35 existing + 32 new).
 
 ---
 
