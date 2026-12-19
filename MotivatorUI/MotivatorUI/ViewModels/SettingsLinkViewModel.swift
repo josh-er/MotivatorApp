@@ -6,6 +6,8 @@ class SettingsLinkViewModel: ObservableObject {
     @Published var message: String = ""
     @Published var isLoading: Bool = false
     @Published var isError: Bool = false
+    /// Set only when the server returns a demo settings link (reviewer demo mode).
+    @Published var demoSettingsLink: URL? = nil
 
     var canRequestSettingsLink: Bool { phone.filter(\.isNumber).count == 10 }
 
@@ -19,17 +21,23 @@ class SettingsLinkViewModel: ObservableObject {
         isLoading = true
         message = ""
         isError = false
+        demoSettingsLink = nil
 
         let body = ["phone": phone]
 
-        client.postJSON(url: APIEndpoints.requestSettingsLink, body: body) { result in
+        client.postJSONReturningData(url: APIEndpoints.requestSettingsLink, body: body) { result in
             DispatchQueue.main.async {
                 self.isLoading = false
 
                 switch result {
-                case .success:
-                    self.message = "If you're signed up, a settings link will be sent."
+                case .success(let data):
                     self.isError = false
+                    if let url = Self.demoLink(from: data) {
+                        self.message = ""
+                        self.demoSettingsLink = url
+                    } else {
+                        self.message = "If you're signed up, a settings link will be sent."
+                    }
 
                 case .failure(let error):
                     if case APIError.httpStatus(429, _) = error {
@@ -41,5 +49,18 @@ class SettingsLinkViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Extracts `demo_settings_link` from the response, accepting it only if it
+    /// is an https/http URL on our own backend host.
+    private static func demoLink(from data: Data) -> URL? {
+        guard let response = try? JSONDecoder().decode(SettingsLinkResponse.self, from: data),
+              let string = response.demoSettingsLink,
+              let url = URL(string: string),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host,
+              host == URL(string: APIEndpoints.baseURL)?.host
+        else { return nil }
+        return url
     }
 }

@@ -11,8 +11,10 @@ import hmac
 import math
 import os
 import secrets
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 from Motivator.send_quotes import send_compliance
+from Motivator.user_service import create_user
 from Motivator.send_sms import send_sms
 from Motivator.event_logger import log_event
 from Motivator.models import EventLog
@@ -276,10 +278,31 @@ def request_settings_link():
         "message": "If that phone number is registered, a settings link has been sent via SMS.",
     }
 
-    # Reviewer demo mode (SPEC §12): same generic response, but no token is
-    # issued, no rate limit applies, and no SMS is sent.
+    # Reviewer demo mode (SPEC §12): no token is issued, no rate limit applies
+    # and no SMS is sent. Instead the response carries the static demo settings
+    # link so the in-app button works without a real phone. Only the demo phone
+    # ever gets this field.
     if is_demo_phone(phone):
-        return jsonify(generic_response), 200
+        db = SessionLocal()
+        try:
+            user = db.query(User).filter_by(phone=phone).first()
+            if user is None:
+                user = create_user(
+                    phone=phone,
+                    local_time="09:00",
+                    timezone="America/New_York",
+                )
+                user.opted_in = True
+                user.received_compliance = True  # no compliance SMS in demo mode
+                db.add(user)
+                db.commit()
+        finally:
+            db.close()
+        demo_response = dict(generic_response)
+        demo_response["demo_settings_link"] = (
+            f"{BASE_URL}/settings?token={quote(os.getenv('DEMO_SETTINGS_TOKEN', ''), safe='')}"
+        )
+        return jsonify(demo_response), 200
 
     db = SessionLocal()
     try:

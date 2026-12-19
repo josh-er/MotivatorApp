@@ -138,13 +138,81 @@ def test_request_link_demo_phone_no_sms_no_token(demo_on, client, db, make_user,
     assert db.query(SettingsToken).count() == 0
 
 
-def test_request_link_demo_response_matches_unknown_phone(demo_on, client, make_user):
+def test_request_link_demo_phone_returns_demo_link(demo_on, client, make_user, monkeypatch):
+    from Motivator.admin import routes
+    monkeypatch.setattr(routes, "BASE_URL", "https://example.test")
     make_user(phone=DEMO_PHONE)
-    demo = client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+
+    resp = client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["status"] == "ok"
+    assert body["demo_settings_link"] == f"https://example.test/settings?token={DEMO_TOKEN}"
+
+
+def test_request_link_demo_phone_creates_missing_user(demo_on, client, db, sent_sms):
+    assert _demo_user(db) is None
+
+    resp = client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+
+    assert resp.status_code == 200
+    assert "demo_settings_link" in resp.get_json()
+    user = _demo_user(db)
+    assert user is not None
+    assert user.opted_in is True
+    assert user.local_time == "09:00"
+    assert user.timezone == "America/New_York"
+    assert sent_sms == []
+
+    # Second call must not duplicate or reset the user.
+    user.local_time = "07:15"
+    db.commit()
+    client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+    assert db.query(User).filter_by(phone=DEMO_PHONE).count() == 1
+    assert _demo_user(db).local_time == "07:15"
+
+
+def test_request_link_demo_link_opens_settings_page(demo_on, client):
+    link = client.post("/request-settings-link", json={"phone": DEMO_PHONE}).get_json()["demo_settings_link"]
+    path = link.split("://", 1)[1].split("/", 1)[1]
+
+    resp = client.get("/" + path)
+
+    assert resp.status_code == 200
+
+
+def test_request_link_demo_accepts_formatted_phone(demo_on, client):
+    resp = client.post("/request-settings-link", json={"phone": "(555) 555-0100"})
+
+    assert "demo_settings_link" in resp.get_json()
+
+
+def test_request_link_non_demo_phones_never_get_link(demo_on, client, make_user, sent_sms):
+    make_user(phone="+15551234567")
+    registered = client.post("/request-settings-link", json={"phone": "+15551234567"})
     unknown = client.post("/request-settings-link", json={"phone": "+15559998888"})
 
-    assert demo.status_code == unknown.status_code == 200
-    assert demo.get_json() == unknown.get_json()
+    assert registered.status_code == unknown.status_code == 200
+    assert "demo_settings_link" not in registered.get_json()
+    assert "demo_settings_link" not in unknown.get_json()
+    assert registered.get_json() == unknown.get_json()
+    assert DEMO_TOKEN not in registered.get_data(as_text=True)
+
+
+def test_request_link_demo_off_returns_no_link(demo_off, client, db, make_user, sent_sms):
+    # Demo phone is an ordinary number when demo mode is off: no link, no
+    # auto-created user, and a registered one gets a real SMS.
+    unknown = client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+    assert unknown.status_code == 200
+    assert "demo_settings_link" not in unknown.get_json()
+    assert _demo_user(db) is None
+    assert sent_sms == []
+
+    make_user(phone=DEMO_PHONE)
+    registered = client.post("/request-settings-link", json={"phone": DEMO_PHONE})
+    assert "demo_settings_link" not in registered.get_json()
+    assert len(sent_sms) == 1
 
 
 def test_request_link_demo_phone_not_rate_limited(demo_on, client, make_user, sent_sms):

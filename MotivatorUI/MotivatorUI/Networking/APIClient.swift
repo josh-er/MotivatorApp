@@ -7,7 +7,17 @@ enum APIError: Error {
 
 class APIClient {
 
+    /// Fire-and-forget POST: reports success/failure only and discards the
+    /// response body. Existing callers use this.
     func postJSON(url: String, body: [String: Any], completion: @escaping (Result<Void, Error>) -> Void) {
+        postJSONReturningData(url: url, body: body) { result in
+            completion(result.map { _ in () })
+        }
+    }
+
+    /// Same request as `postJSON`, but hands back the (2xx) response body so a
+    /// caller can decode it.
+    func postJSONReturningData(url: String, body: [String: Any], completion: @escaping (Result<Data, Error>) -> Void) {
         guard let url = URL(string: url) else { return }
 
         var request = URLRequest(url: url)
@@ -28,7 +38,7 @@ class APIClient {
                 return
             }
 
-            completion(.success(()))
+            completion(.success(data ?? Data()))
         }.resume()
     }
 }

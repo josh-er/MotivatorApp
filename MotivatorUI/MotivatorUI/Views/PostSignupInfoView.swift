@@ -55,6 +55,10 @@ struct PostSignupInfoView: View {
                     ProgressView()
                 }
 
+                if let demoLink = settingsVM.demoSettingsLink {
+                    DemoSettingsLinkView(url: demoLink)
+                }
+
                 Text(settingsVM.message)
                     .font(.footnote)
                     .foregroundColor(settingsVM.isError ? .errorText : .textSecondary)

@@ -40,7 +40,7 @@ Step 2: SMS — Re-activation (existing opted-out users only)
 Step 3: App — Change Preferences
 	•	User taps “Update delivery time”.
 	•	App calls POST /request-settings-link with their phone number.
-	•	Backend generates a single-use, time-limited settings link and sends it via SMS to that phone number. The link is never returned in the API response — only an SMS delivery can hand a caller a usable settings link, matching §10's "SMS is the control surface."
+	•	Backend generates a single-use, time-limited settings link and sends it via SMS to that phone number. The link is never returned in the API response (sole exception: reviewer demo mode, §12.2) — only an SMS delivery can hand a caller a usable settings link, matching §10's "SMS is the control surface."
 	•	The API response is a generic acknowledgement, identical whether or not the phone number belongs to a registered user (prevents phone-number enumeration via this endpoint).
 	•	User receives the SMS and opens the link to update local_time and timezone.
 
@@ -146,7 +146,7 @@ Backend guarantees
 	•	Idempotent START handling
 	•	Hard expiry enforcement for settings links
 	•	Timezone-safe scheduling
-	•	Settings links are delivered exclusively via SMS — never returned in an API response, and no endpoint response reveals whether a given phone number is a registered user
+	•	Settings links are delivered exclusively via SMS — never returned in an API response (sole exception: reviewer demo mode, §12.2), and no endpoint response reveals whether a given phone number is a registered user
 
 10. Design Intent
 	•	SMS is the control surface
@@ -171,8 +171,9 @@ Purpose: let an app-store reviewer complete signup and the settings flow without
 	•	Both variables must be set on the web service and the scheduler worker.
 12.2 Behavior (demo mode enabled)
 	•	POST /submit with a normalized phone equal to DEMO_PHONE: all normal validation still applies (consent, phone, timezone, local_time). The user is created if missing (opted_in = true, submitted local_time and timezone), or its local_time/timezone are updated if it exists. Returns 201 either way. No SMS is sent, including the compliance SMS.
-	•	POST /request-settings-link for DEMO_PHONE: returns the same generic response as any other phone number. No token is issued, no SMS is sent, and the 30-minute rate limit (§5.5) does not apply.
+	•	POST /request-settings-link for DEMO_PHONE: creates the demo user if missing (opted_in = true, local_time 09:00, timezone America/New_York) and returns {"status": "ok", "message": ..., "demo_settings_link": "<BASE_URL>/settings?token=<DEMO_SETTINGS_TOKEN>"}. No token row is issued, no SMS is sent, and the 30-minute rate limit (§5.5) does not apply. This is the only case in which a settings link appears in an API response (the exception to §4 Step 3 and §9). Every other phone number, and the demo phone when demo mode is off, gets the normal generic response with no link.
 	•	GET /settings, GET /api/settings, POST /settings: a token matching DEMO_SETTINGS_TOKEN (compared in constant time) is valid for the DEMO_PHONE user. It never expires and is never marked used, so it can be reused. POST /settings updates that user's local_time and timezone as normal. If the demo user does not exist, the standard "user not found" response is returned. Any other token follows the normal rules in §5.
 	•	Scheduler (§7): never sends to DEMO_PHONE.
+	•	iOS app: when the /request-settings-link response contains demo_settings_link, ReturningUserView and PostSignupInfoView show "Demo mode: tap to open your settings page" as a tappable link to that URL (instead of the "link will be sent" message). The app only accepts a link whose host matches the backend host. The control is width-capped so it lays out correctly on iPad.
 12.3 Isolation
 	•	Demo mode affects only the DEMO_PHONE user. All other users, tokens, and flows behave exactly as specified elsewhere.

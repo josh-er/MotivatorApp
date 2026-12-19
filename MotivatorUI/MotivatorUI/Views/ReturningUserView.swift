@@ -36,6 +36,10 @@ struct ReturningUserView: View {
                     ProgressView()
                 }
 
+                if let demoLink = vm.demoSettingsLink {
+                    DemoSettingsLinkView(url: demoLink)
+                }
+
                 Text(vm.message)
                     .font(.footnote)
                     .foregroundColor(vm.isError ? .errorText : .textSecondary)
